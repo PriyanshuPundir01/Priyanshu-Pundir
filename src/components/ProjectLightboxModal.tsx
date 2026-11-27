@@ -19,7 +19,7 @@ export const ProjectLightboxModal: React.FC<ProjectLightboxModalProps> = ({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           onClick={onClose}
-          className="fixed inset-0 z-50 bg-black/90 backdrop-blur-xl flex items-center justify-center p-4 sm:p-8 cursor-pointer"
+          className="fixed inset-0 z-[60] bg-black/90 backdrop-blur-xl flex items-center justify-center p-4 sm:p-8 cursor-pointer"
         >
           <motion.div
             initial={{ scale: 0.9, opacity: 0 }}
