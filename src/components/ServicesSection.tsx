@@ -58,7 +58,6 @@ export const ServicesSection: React.FC<ServicesSectionProps> = ({ onServiceSelec
       className="bg-[#FFFFFF] text-[#0C0C0C] rounded-t-[40px] sm:rounded-t-[50px] md:rounded-t-[60px] px-5 sm:px-8 md:px-10 py-20 sm:py-24 md:py-32 relative z-0 border-t border-slate-200/60 dark:border-transparent shadow-xl dark:shadow-none transition-colors duration-300"
     >
       <div className="max-w-5xl mx-auto w-full">
-        {/* Heading */}
         <FadeIn delay={0} y={40} className="w-full text-center mb-16 sm:mb-20 md:mb-28">
           <h2
             className="text-[#0C0C0C] font-black uppercase leading-none tracking-tight text-center"
@@ -68,7 +67,6 @@ export const ServicesSection: React.FC<ServicesSectionProps> = ({ onServiceSelec
           </h2>
         </FadeIn>
 
-        {/* 5 Service items list */}
         <div className="w-full flex flex-col">
           {servicesData.map((item, index) => (
             <FadeIn

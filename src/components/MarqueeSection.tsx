@@ -251,13 +251,9 @@ const ROW_2_TECHS: TechItem[] = [
   },
 ];
 
-// Double list for 100% gapless continuous marquee loop
 const row1Items = [...ROW_1_TECHS, ...ROW_1_TECHS];
 const row2Items = [...ROW_2_TECHS, ...ROW_2_TECHS];
 
-// ============================================================================
-// TECH STACK CARD WITH 3D PULL & WEIGHTED EDGE EFFECT
-// ============================================================================
 const TechStackCard: React.FC<{ tech: TechItem }> = ({ tech }) => {
   const cardRef = useRef<HTMLDivElement>(null);
   const [pull, setPull] = useState({
@@ -443,10 +439,6 @@ export const MarqueeSection: React.FC = () => {
         <div className="pointer-events-none absolute inset-y-0 left-0 w-20 sm:w-48 bg-gradient-to-r from-[#F8FAFC] via-[#F8FAFC]/80 dark:from-[#0C0C0C] dark:via-[#0C0C0C]/80 to-transparent z-20" />
         <div className="pointer-events-none absolute inset-y-0 right-0 w-20 sm:w-48 bg-gradient-to-l from-[#F8FAFC] via-[#F8FAFC]/80 dark:from-[#0C0C0C] dark:via-[#0C0C0C]/80 to-transparent z-20" />
 
-        {/* ============================================================== */}
-        {/* ROW 1: Scrolling Left (Frontend, Core Languages, Web)          */}
-        {/* With vertical headroom so 3D lift is 100% visible              */}
-        {/* ============================================================== */}
         <div className="flex animate-marquee-left gap-4 sm:gap-5 py-3 sm:py-4">
           {row1Items.map((tech, idx) => (
             <TechStackCard
@@ -456,10 +448,6 @@ export const MarqueeSection: React.FC = () => {
           ))}
         </div>
 
-        {/* ============================================================== */}
-        {/* ROW 2: Scrolling Right (AI, RAG, Backend, DBs, DevOps)         */}
-        {/* With vertical headroom so 3D lift is 100% visible              */}
-        {/* ============================================================== */}
         <div className="flex animate-marquee-right gap-4 sm:gap-5 py-3 sm:py-4">
           {row2Items.map((tech, idx) => (
             <TechStackCard

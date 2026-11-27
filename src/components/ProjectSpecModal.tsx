@@ -7,7 +7,17 @@ import {
   CheckCircle2,
   Play,
   RotateCcw,
+  ChevronLeft,
+  ChevronRight,
+  Images,
+  ZoomIn,
 } from 'lucide-react';
+
+export interface ProjectGalleryImage {
+  url: string;
+  label: string;
+  orientation?: 'landscape' | 'portrait';
+}
 
 export interface ProjectSpecData {
   number: string;
@@ -19,6 +29,10 @@ export interface ProjectSpecData {
   demoMode: string;
   githubUrl: string;
   liveUrl?: string;
+  col1Img1?: string;
+  col1Img2?: string;
+  col2Img?: string;
+  gallery?: ProjectGalleryImage[];
   architectureStages: {
     stage: string;
     title: string;
@@ -27,21 +41,41 @@ export interface ProjectSpecData {
   telemetryLogs: string[];
 }
 
+export function getProjectGallery(project: ProjectSpecData): ProjectGalleryImage[] {
+  if (project.gallery && project.gallery.length > 0) {
+    return project.gallery;
+  }
+  const fallback: ProjectGalleryImage[] = [];
+  if (project.col2Img) fallback.push({ url: project.col2Img, label: '01 · Main View' });
+  if (project.col1Img1) fallback.push({ url: project.col1Img1, label: '02 · Workflow View' });
+  if (project.col1Img2) fallback.push({ url: project.col1Img2, label: '03 · Detail View' });
+  return fallback;
+}
+
 interface ProjectSpecModalProps {
   project: ProjectSpecData | null;
   onClose: () => void;
+  onPreviewImage?: (url: string, title: string) => void;
 }
 
-export const ProjectSpecModal: React.FC<ProjectSpecModalProps> = ({ project, onClose }) => {
+export const ProjectSpecModal: React.FC<ProjectSpecModalProps> = ({
+  project,
+  onClose,
+  onPreviewImage,
+}) => {
   const [activeTab, setActiveTab] = useState<'architecture' | 'telemetry' | 'techStack'>('techStack');
+  const [activeImageIdx, setActiveImageIdx] = useState(0);
   const [terminalLogs, setTerminalLogs] = useState<string[]>([]);
   const [commandInput, setCommandInput] = useState('');
   const [isSimulating, setIsSimulating] = useState(false);
+
+  const galleryImages = project ? getProjectGallery(project) : [];
 
   useEffect(() => {
     if (project) {
       setTerminalLogs(project.telemetryLogs);
       setActiveTab('techStack');
+      setActiveImageIdx(0);
       document.body.style.overflow = 'hidden';
     } else {
       document.body.style.overflow = '';
@@ -59,6 +93,9 @@ export const ProjectSpecModal: React.FC<ProjectSpecModalProps> = ({ project, onC
   }, [project, onClose]);
 
   if (!project) return null;
+
+  const safeIdx = Math.min(activeImageIdx, Math.max(0, galleryImages.length - 1));
+  const activeShot = galleryImages[safeIdx];
 
   const runSimulation = () => {
     if (isSimulating) return;
@@ -179,6 +216,111 @@ export const ProjectSpecModal: React.FC<ProjectSpecModalProps> = ({ project, onC
               </p>
             </div>
 
+            {/* 2B. Project Visual Gallery (All visible + GitHub repository images) */}
+            {galleryImages.length > 0 && activeShot && (
+              <div className="mt-5 rounded-2xl border border-slate-200 dark:border-white/10 bg-slate-50/80 dark:bg-[#0D1019] p-3.5 sm:p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                  <div className="flex items-center gap-2 text-purple-700 dark:text-[#C084FC] font-mono text-[11px] sm:text-xs font-bold uppercase tracking-[0.16em]">
+                    <Images className="w-4 h-4" />
+                    <span>
+                      PROJECT GALLERY // {galleryImages.length} {galleryImages.length === 1 ? 'SCREEN' : 'SCREENS'}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] font-mono text-slate-500 dark:text-[#8E97A0]">
+                      {String(safeIdx + 1).padStart(2, '0')} / {String(galleryImages.length).padStart(2, '0')} · {activeShot.label}
+                    </span>
+                    {galleryImages.length > 1 && (
+                      <div className="inline-flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setActiveImageIdx((prev) => (prev - 1 + galleryImages.length) % galleryImages.length)
+                          }
+                          aria-label="Previous screenshot"
+                          className="w-7 h-7 rounded-full border border-slate-300 dark:border-white/15 bg-white dark:bg-white/5 hover:border-purple-500/60 flex items-center justify-center text-slate-700 dark:text-white cursor-pointer transition-colors"
+                        >
+                          <ChevronLeft className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setActiveImageIdx((prev) => (prev + 1) % galleryImages.length)}
+                          aria-label="Next screenshot"
+                          className="w-7 h-7 rounded-full border border-slate-300 dark:border-white/15 bg-white dark:bg-white/5 hover:border-purple-500/60 flex items-center justify-center text-slate-700 dark:text-white cursor-pointer transition-colors"
+                        >
+                          <ChevronRight className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Fitted Main Preview */}
+                <div
+                  onClick={() =>
+                    onPreviewImage?.(activeShot.url, `${project.name} — ${activeShot.label}`)
+                  }
+                  className={`group relative w-full aspect-video rounded-xl overflow-hidden border border-black/15 dark:border-white/15 bg-slate-100 dark:bg-[#07090E] flex items-center justify-center ${
+                    onPreviewImage ? 'cursor-pointer' : ''
+                  }`}
+                >
+                  <img
+                    src={activeShot.url}
+                    alt={`${project.name} ${activeShot.label}`}
+                    className={`w-full h-full ${
+                      activeShot.orientation === 'portrait'
+                        ? 'object-cover object-top'
+                        : 'object-contain'
+                    }`}
+                  />
+                  {onPreviewImage && (
+                    <div className="absolute inset-0 bg-black/35 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center pointer-events-none">
+                      <span className="px-3 py-1.5 rounded-full bg-white/20 backdrop-blur-md text-white text-xs font-mono inline-flex items-center gap-1.5">
+                        <ZoomIn className="w-4 h-4" />
+                        <span>Zoom Full Image</span>
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                {/* All Available Thumbnails */}
+                <div className="mt-3 grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-2">
+                  {galleryImages.map((shot, idx) => {
+                    const isSelected = idx === safeIdx;
+                    return (
+                      <button
+                        key={`${shot.url}-${idx}`}
+                        type="button"
+                        onClick={() => setActiveImageIdx(idx)}
+                        className={`group relative flex flex-col overflow-hidden rounded-xl border text-left transition-all cursor-pointer ${
+                          isSelected
+                            ? 'border-purple-500 ring-2 ring-purple-500/35 bg-purple-500/10'
+                            : 'border-slate-200 dark:border-white/10 bg-white dark:bg-[#07090E] hover:border-purple-400/60'
+                        }`}
+                      >
+                        <div className="w-full aspect-video overflow-hidden bg-slate-100 dark:bg-[#07090E] flex items-center justify-center">
+                          <img
+                            src={shot.url}
+                            alt={`${project.name} ${shot.label}`}
+                            loading="lazy"
+                            className={`w-full h-full ${
+                              shot.orientation === 'portrait'
+                                ? 'object-cover object-top'
+                                : 'object-contain'
+                            }`}
+                          />
+                        </div>
+                        <span className="px-2 py-1 text-[10px] font-mono truncate text-slate-700 dark:text-[#C4D0DA] border-t border-black/5 dark:border-white/10">
+                          {shot.label}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             {/* 3. Navigation Tabs with Underline */}
             <div className="flex items-center gap-6 sm:gap-8 border-b border-slate-200 dark:border-white/10 mt-6 overflow-x-auto whitespace-nowrap">
               <button
@@ -219,7 +361,7 @@ export const ProjectSpecModal: React.FC<ProjectSpecModalProps> = ({ project, onC
             </div>
 
             {/* 4. Tab Content */}
-            <div className="py-6 min-h-[260px]">
+            <div className="py-6 min-h-[240px]">
               {/* TAB 3: TECH STACK & SPECS */}
               {activeTab === 'techStack' && (
                 <div className="flex flex-col gap-5 animate-fadeIn">

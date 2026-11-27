@@ -1,5 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import * as pdfjsLib from 'pdfjs-dist';
+import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import {
   X,
   Download,
@@ -21,8 +23,143 @@ import {
   FolderGit2,
   Award,
   Sparkles,
+  Loader2,
 } from 'lucide-react';
 import { useTheme } from '../context/ThemeContext';
+
+pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
+
+interface PdfCanvasViewerProps {
+  url: string;
+  isDarkPaper: boolean;
+  onDownload: () => void;
+}
+
+/**
+ * Renders every page of a PDF directly onto high-DPI canvases inside the modal
+ * so browsers never intercept or prompt to download/open in a separate tab.
+ */
+const PdfCanvasViewer: React.FC<PdfCanvasViewerProps> = ({ url, isDarkPaper, onDownload }) => {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [pageCount, setPageCount] = useState<number>(0);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const renderPdf = async () => {
+      setStatus('loading');
+      try {
+        const response = await fetch(url, { cache: 'no-store' });
+        if (!response.ok) {
+          throw new Error(`HTTP ${response.status}`);
+        }
+        const buffer = await response.arrayBuffer();
+        const pdf = await pdfjsLib.getDocument({ data: buffer }).promise;
+        if (cancelled) return;
+
+        setPageCount(pdf.numPages);
+        const container = containerRef.current;
+        if (!container) return;
+        container.replaceChildren();
+
+        const dpr = Math.min(2.5, Math.max(1.75, window.devicePixelRatio || 1.75));
+        for (let pageNum = 1; pageNum <= pdf.numPages; pageNum += 1) {
+          const page = await pdf.getPage(pageNum);
+          if (cancelled) return;
+
+          const baseViewport = page.getViewport({ scale: 1 });
+          const targetWidth = 860;
+          const scale = (targetWidth / baseViewport.width) * dpr;
+          const viewport = page.getViewport({ scale });
+
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.floor(viewport.width);
+          canvas.height = Math.floor(viewport.height);
+          canvas.className = 'w-full max-w-[860px] h-auto rounded-lg shadow-xl bg-white block mx-auto';
+
+          const context = canvas.getContext('2d');
+          if (context) {
+            await page.render({ canvas, canvasContext: context, viewport }).promise;
+          }
+          if (cancelled) return;
+          container.appendChild(canvas);
+        }
+
+        setStatus('ready');
+      } catch {
+        if (!cancelled) {
+          setStatus('error');
+        }
+      }
+    };
+
+    renderPdf();
+    return () => {
+      cancelled = true;
+    };
+  }, [url]);
+
+  if (status === 'error') {
+    return (
+      <div className="flex flex-col items-center justify-center h-full p-6 text-center bg-white dark:bg-[#080B11] text-slate-800 dark:text-[#D7E2EA]">
+        <FileText className="w-14 h-14 text-[#00D2FF] mb-4" />
+        <h4 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white uppercase mb-1">
+          Unable to Render Resume Preview
+        </h4>
+        <p className="text-xs sm:text-sm text-slate-500 dark:text-[#8E97A0] max-w-md mb-6 leading-relaxed">
+          Please download or open the official PDF directly.
+        </p>
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={onDownload}
+            className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#00D2FF] to-[#0099FF] text-black font-mono font-bold text-xs uppercase tracking-wider shadow-lg hover:scale-105 transition-all cursor-pointer inline-flex items-center gap-2"
+          >
+            <Download className="w-4 h-4" />
+            <span>Download Official Resume</span>
+          </button>
+          <a
+            href={url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="px-5 py-2.5 rounded-xl bg-slate-200 dark:bg-white/10 hover:bg-slate-300 dark:hover:bg-white/15 border border-slate-300 dark:border-white/20 text-slate-800 dark:text-white font-mono font-semibold text-xs uppercase tracking-wider transition-all inline-flex items-center gap-2"
+          >
+            <span>Open In New Tab</span>
+            <ExternalLink className="w-3.5 h-3.5" />
+          </a>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="relative w-full h-full overflow-y-auto px-3 sm:px-6 py-4 sm:py-6 [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:bg-[#00D2FF]/30 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-track]:bg-transparent">
+      {status === 'loading' && (
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-slate-100/80 dark:bg-[#090D14]/90 z-10">
+          <Loader2 className="w-8 h-8 text-[#00D2FF] animate-spin" />
+          <span className="text-xs font-mono uppercase tracking-wider text-slate-600 dark:text-[#8E97A0]">
+            Rendering Official Resume...
+          </span>
+        </div>
+      )}
+      {status === 'ready' && pageCount > 0 && (
+        <div className="max-w-[860px] mx-auto mb-3 flex items-center justify-between text-[11px] font-mono text-slate-500 dark:text-[#8E97A0]">
+          <span>OFFICIAL RESUME // {pageCount} {pageCount === 1 ? 'PAGE' : 'PAGES'}</span>
+          <span>{isDarkPaper ? 'OLED DARK PAPER' : 'LIGHT PAPER'}</span>
+        </div>
+      )}
+      <div
+        ref={containerRef}
+        className={`flex flex-col items-center gap-4 sm:gap-6 transition-all duration-300 ${
+          isDarkPaper
+            ? 'filter invert-[0.92] hue-rotate-180 contrast-[1.12] brightness-[0.92]'
+            : ''
+        }`}
+      />
+    </div>
+  );
+};
 
 interface ResumeModalProps {
   isOpen: boolean;
@@ -32,8 +169,8 @@ interface ResumeModalProps {
 export const ResumeModal: React.FC<ResumeModalProps> = ({ isOpen, onClose }) => {
   const { isDark } = useTheme();
 
-  // Tab view: 'digital' (Interactive Dossier) vs 'pdf' (Raw PDF Viewer)
-  const [viewMode, setViewMode] = useState<'digital' | 'pdf'>('digital');
+  // Tab view: 'pdf' (Direct Inline PDF Viewer) vs 'digital' (Interactive Dossier)
+  const [viewMode, setViewMode] = useState<'digital' | 'pdf'>('pdf');
   const [isDarkPaper, setIsDarkPaper] = useState<boolean>(isDark);
   const [downloaded, setDownloaded] = useState(false);
   const [copiedField, setCopiedField] = useState<string | null>(null);
@@ -125,25 +262,9 @@ export const ResumeModal: React.FC<ResumeModalProps> = ({ isOpen, onClose }) => 
             <span className="absolute bottom-0 left-0 w-3.5 h-3.5 border-b-2 border-l-2 border-[#00D2FF] pointer-events-none z-30" />
             <span className="absolute bottom-0 right-0 w-3.5 h-3.5 border-b-2 border-r-2 border-[#00D2FF] pointer-events-none z-30" />
 
-            {/* ============================================================== */}
-            {/* 1. TOP BAR / HUD TOOLBAR                                       */}
-            {/* ============================================================== */}
             <div className="bg-slate-100 dark:bg-[#0D121B]/95 border-b border-slate-200 dark:border-white/10 px-3 sm:px-5 py-2.5 flex items-center justify-between gap-3 shrink-0 relative z-20">
               {/* Left: Mode Switcher Pills */}
               <div className="flex items-center gap-1.5 p-1 bg-slate-200/80 dark:bg-black/40 border border-slate-300 dark:border-white/10 rounded-xl">
-                <button
-                  type="button"
-                  onClick={() => setViewMode('digital')}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold tracking-wider transition-all duration-200 cursor-pointer flex items-center gap-1.5 ${
-                    viewMode === 'digital'
-                      ? 'bg-gradient-to-r from-[#00D2FF] to-[#0099FF] text-black shadow-[0_0_15px_rgba(0,210,255,0.4)]'
-                      : 'text-slate-600 dark:text-[#8E97A0] hover:text-black dark:hover:text-white hover:bg-white/40 dark:hover:bg-white/5'
-                  }`}
-                >
-                  <Sparkles className="w-3.5 h-3.5" />
-                  <span>DIGITAL CV</span>
-                </button>
-
                 <button
                   type="button"
                   onClick={() => setViewMode('pdf')}
@@ -155,6 +276,19 @@ export const ResumeModal: React.FC<ResumeModalProps> = ({ isOpen, onClose }) => 
                 >
                   <FileText className="w-3.5 h-3.5" />
                   <span>OFFICIAL PDF</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setViewMode('digital')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold tracking-wider transition-all duration-200 cursor-pointer flex items-center gap-1.5 ${
+                    viewMode === 'digital'
+                      ? 'bg-gradient-to-r from-[#00D2FF] to-[#0099FF] text-black shadow-[0_0_15px_rgba(0,210,255,0.4)]'
+                      : 'text-slate-600 dark:text-[#8E97A0] hover:text-black dark:hover:text-white hover:bg-white/40 dark:hover:bg-white/5'
+                  }`}
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>DIGITAL CV</span>
                 </button>
               </div>
 
@@ -240,14 +374,8 @@ export const ResumeModal: React.FC<ResumeModalProps> = ({ isOpen, onClose }) => 
               </div>
             </div>
 
-            {/* ============================================================== */}
-            {/* 2. MAIN CONTENT BODY: DIGITAL CV OR RAW PDF                    */}
-            {/* ============================================================== */}
             <div className="flex-1 w-full min-h-0 relative overflow-hidden bg-slate-50 dark:bg-[#06090E]">
               {viewMode === 'digital' ? (
-                /* ------------------------------------------------------------ */
-                /* OPTION 1: INTERACTIVE DIGITAL DOSSIER                        */
-                /* ------------------------------------------------------------ */
                 <div className="w-full h-full overflow-y-auto px-4 sm:px-7 md:px-10 py-6 sm:py-8 text-slate-800 dark:text-[#D7E2EA] [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:bg-[#00D2FF]/30 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-track]:bg-transparent">
                   {/* Top Header Card */}
                   <div className="p-5 sm:p-6 rounded-2xl bg-white dark:bg-gradient-to-br dark:from-[#0F1420] dark:via-[#0C101A] dark:to-[#0A0D15] border border-slate-200 dark:border-white/10 shadow-sm dark:shadow-xl mb-6 relative overflow-hidden">
@@ -257,13 +385,13 @@ export const ResumeModal: React.FC<ResumeModalProps> = ({ isOpen, onClose }) => 
                       <div>
                         <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-[#00D2FF]/10 border border-[#00D2FF]/30 text-cyan-700 dark:text-[#00D2FF] text-[10px] font-mono uppercase tracking-wider mb-2">
                           <span className="w-1.5 h-1.5 rounded-full bg-[#00D2FF] animate-pulse" />
-                          <span>FULLSTACK DEVELOPER</span>
+                          <span>SOFTWARE DEVELOPER</span>
                         </div>
                         <h2 className="text-2xl sm:text-3xl md:text-4xl font-black uppercase text-slate-900 dark:text-white tracking-tight">
                           Priyanshu Pundir
                         </h2>
                         <p className="text-xs sm:text-sm text-slate-600 dark:text-[#8E97A0] max-w-2xl mt-1.5 leading-relaxed font-light">
-                          Full Stack Developer skilled in Java, JavaScript (React.js, Angular), Python, and SQL, with hands-on experience across the Software Development Life Cycle (SDLC).
+                          MCA graduate specializing in building production-ready, AI-powered web applications with React.js, TypeScript, Node.js, Express.js, and Python.
                         </p>
                       </div>
 
@@ -325,12 +453,12 @@ export const ResumeModal: React.FC<ResumeModalProps> = ({ isOpen, onClose }) => 
                         </span>
                       </div>
                       <div>
-                        <span className="text-slate-500 dark:text-[#8E97A0] block text-[10px] font-mono">RAG PLATFORM</span>
-                        <span className="text-cyan-600 dark:text-[#00D2FF] font-medium mt-0.5 block">87% – 92% Accuracy</span>
+                        <span className="text-slate-500 dark:text-[#8E97A0] block text-[10px] font-mono">AI / RAG SYSTEMS</span>
+                        <span className="text-cyan-600 dark:text-[#00D2FF] font-medium mt-0.5 block">Multi-LLM Failover &amp; 7 Tools</span>
                       </div>
                       <div>
-                        <span className="text-slate-500 dark:text-[#8E97A0] block text-[10px] font-mono">CORE SYSTEM</span>
-                        <span className="text-purple-600 dark:text-[#A855F7] font-medium mt-0.5 block">10,000+ Tx Integrity</span>
+                        <span className="text-slate-500 dark:text-[#8E97A0] block text-[10px] font-mono">QA &amp; AI DATA</span>
+                        <span className="text-purple-600 dark:text-[#A855F7] font-medium mt-0.5 block">3,000+ Listings/Day (99%)</span>
                       </div>
                       <div>
                         <span className="text-slate-500 dark:text-[#8E97A0] block text-[10px] font-mono">ACADEMICS</span>
@@ -342,10 +470,10 @@ export const ResumeModal: React.FC<ResumeModalProps> = ({ isOpen, onClose }) => 
                   {/* Profile Summary Card */}
                   <div className="p-4 sm:p-5 rounded-xl bg-white dark:bg-[#0D121B] border border-slate-200 dark:border-white/10 mb-6 shadow-sm">
                     <span className="text-[10px] font-mono uppercase text-cyan-700 dark:text-[#00D2FF] tracking-wider block mb-1.5 font-bold">
-                      // PROFESSIONAL PROFILE
+                      // PROFESSIONAL SUMMARY
                     </span>
                     <p className="text-xs sm:text-sm text-slate-700 dark:text-[#D7E2EA] font-light leading-relaxed">
-                      Full Stack Developer skilled in Java, JavaScript (React.js, Angular), Python, and SQL, with hands-on experience across the Software Development Life Cycle (SDLC) — from RESTful API design and secure backend development to responsive front-end interfaces. Delivered production-grade projects including an AI-powered RAG platform achieving 87–92% retrieval accuracy and a secure banking system processing 10,000+ transactions with 100% data integrity. Experienced in Agile/Scrum collaboration, Git version control, and cross-functional teamwork with QA and security teams.
+                      MCA graduate specializing in building production-ready, AI-powered web applications with React.js, TypeScript, Node.js, Express.js, and Python. Engineered a multimodal RAG platform with automated multi-LLM failover and a real-time streaming AI assistant, backed by strong API security (JWT, RBAC, SSRF/CSRF protection) and hands-on AI data annotation and quality verification experience.
                     </p>
                   </div>
 
@@ -360,14 +488,50 @@ export const ResumeModal: React.FC<ResumeModalProps> = ({ isOpen, onClose }) => 
                         </h3>
                       </div>
 
-                      {/* Experience Item 1: Berg Technologies */}
+                      {/* Experience Item 1: LogicVeda Technologies */}
+                      <div className="p-4 sm:p-5 rounded-xl bg-white dark:bg-[#0D121B] border border-slate-200 dark:border-white/10 hover:border-emerald-500/40 dark:hover:border-[#00D2FF]/30 transition-all shadow-sm">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 mb-1">
+                          <h4 className="text-sm font-bold text-slate-900 dark:text-white uppercase tracking-tight">
+                            Data Science &amp; Analytics Intern
+                          </h4>
+                          <span className="text-[11px] font-mono text-emerald-700 dark:text-[#4ADE80] font-semibold">
+                            Nov 2026 – Present
+                          </span>
+                        </div>
+                        <span className="text-xs text-slate-500 dark:text-[#8E97A0] font-medium block mb-3">
+                          LogicVeda Technologies (Remote)
+                        </span>
+                        <ul className="text-xs text-slate-700 dark:text-[#D7E2EA]/90 space-y-2 leading-relaxed font-light">
+                          <li className="flex items-start gap-2">
+                            <span className="text-emerald-600 dark:text-[#4ADE80] mt-1 shrink-0">•</span>
+                            <span>
+                              3-month internship (to 7 Feb 2027) with guided, real-world project assignments, milestone reviews, and live training sessions.
+                            </span>
+                          </li>
+                          <li className="flex items-start gap-2">
+                            <span className="text-emerald-600 dark:text-[#4ADE80] mt-1 shrink-0">•</span>
+                            <span>
+                              Working on data science and analytics assignments using <strong className="text-slate-900 dark:text-white font-medium">Python, Pandas, NumPy, Matplotlib, and SQL</strong>, with <strong className="text-slate-900 dark:text-white font-medium">3 tasks</strong> completed so far.
+                            </span>
+                          </li>
+                        </ul>
+                        <div className="flex flex-wrap gap-1.5 mt-3 pt-3 border-t border-slate-100 dark:border-white/5">
+                          {['Python', 'Pandas', 'NumPy', 'Matplotlib', 'SQL'].map((tag) => (
+                            <span key={tag} className="px-2 py-0.5 rounded text-[10px] font-mono bg-slate-100 dark:bg-white/5 text-slate-600 dark:text-[#8E97A0] border border-slate-200 dark:border-white/5">
+                              {tag}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+
+                      {/* Experience Item 2: Berg Technologies */}
                       <div className="p-4 sm:p-5 rounded-xl bg-white dark:bg-[#0D121B] border border-slate-200 dark:border-white/10 hover:border-cyan-500/40 dark:hover:border-[#00D2FF]/30 transition-all shadow-sm">
                         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 mb-1">
                           <h4 className="text-sm font-bold text-slate-900 dark:text-white uppercase tracking-tight">
                             Quality Assurance Analyst
                           </h4>
                           <span className="text-[11px] font-mono text-cyan-700 dark:text-[#00D2FF] font-semibold">
-                            Dec 2025 – Aug 2026
+                            18 Dec 2025 – 26 Aug 2026
                           </span>
                         </div>
                         <span className="text-xs text-slate-500 dark:text-[#8E97A0] font-medium block mb-3">
@@ -377,24 +541,24 @@ export const ResumeModal: React.FC<ResumeModalProps> = ({ isOpen, onClose }) => 
                           <li className="flex items-start gap-2">
                             <span className="text-cyan-600 dark:text-[#00D2FF] mt-1 shrink-0">•</span>
                             <span>
-                              <strong className="text-slate-900 dark:text-white font-medium">Functional &amp; Regression Testing:</strong> Executed 150+ functional and regression test cases per release cycle across full-stack web applications, identifying 40+ critical defects before production deployment.
+                              Performed <strong className="text-slate-900 dark:text-white font-medium">quality and compliance checks</strong> on listings across diverse product categories under the <strong className="text-slate-900 dark:text-white font-medium">MPQC process</strong>, reviewing about <strong className="text-slate-900 dark:text-white font-medium">3000+ listings per day</strong>.
                             </span>
                           </li>
                           <li className="flex items-start gap-2">
                             <span className="text-cyan-600 dark:text-[#00D2FF] mt-1 shrink-0">•</span>
                             <span>
-                              <strong className="text-slate-900 dark:text-white font-medium">SQL-Based Data Validation:</strong> Wrote SQL queries to automate data quality audits across production databases, improving data accuracy by 35% and cutting manual verification time by 5+ hours per week.
+                              Evaluated each listing against <strong className="text-slate-900 dark:text-white font-medium">compliance and legal requirements</strong>, marking it pass or fail and <strong className="text-slate-900 dark:text-white font-medium">listing or delisting</strong> it accordingly, with <strong className="text-slate-900 dark:text-white font-medium">99% accuracy</strong>.
                             </span>
                           </li>
                           <li className="flex items-start gap-2">
                             <span className="text-cyan-600 dark:text-[#00D2FF] mt-1 shrink-0">•</span>
                             <span>
-                              <strong className="text-slate-900 dark:text-white font-medium">Agile Collaboration &amp; Issue Tracking:</strong> Logged and tracked technical defects in issue-tracking tools while collaborating with 10+ Subject Matter Experts and Team Leads in Agile sprint ceremonies, improving defect resolution time by 20%.
+                              <strong className="text-slate-900 dark:text-white font-medium">Annotated video data for AI model training</strong>, writing clear descriptions of the tasks performed in about <strong className="text-slate-900 dark:text-white font-medium">30 videos per day</strong>.
                             </span>
                           </li>
                         </ul>
                         <div className="flex flex-wrap gap-1.5 mt-3 pt-3 border-t border-slate-100 dark:border-white/5">
-                          {['Functional Testing', 'Regression Testing', 'SQL Audits', 'Agile / Scrum', 'Defect Tracking'].map((tag) => (
+                          {['MPQC Process', 'Compliance Audits', '99% Accuracy', 'AI Video Annotation', 'Quality Assurance'].map((tag) => (
                             <span key={tag} className="px-2 py-0.5 rounded text-[10px] font-mono bg-slate-100 dark:bg-white/5 text-slate-600 dark:text-[#8E97A0] border border-slate-200 dark:border-white/5">
                               {tag}
                             </span>
@@ -402,14 +566,14 @@ export const ResumeModal: React.FC<ResumeModalProps> = ({ isOpen, onClose }) => 
                         </div>
                       </div>
 
-                      {/* Experience Item 2: Prodigy InfoTech */}
+                      {/* Experience Item 3: Prodigy InfoTech */}
                       <div className="p-4 sm:p-5 rounded-xl bg-white dark:bg-[#0D121B] border border-slate-200 dark:border-white/10 hover:border-purple-500/40 dark:hover:border-[#00D2FF]/30 transition-all shadow-sm">
                         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 mb-1">
                           <h4 className="text-sm font-bold text-slate-900 dark:text-white uppercase tracking-tight">
                             Cyber Security Intern
                           </h4>
                           <span className="text-[11px] font-mono text-purple-700 dark:text-[#A855F7] font-semibold">
-                            Sept 2025 – Dec 2025
+                            Sep 2025 – Dec 2025
                           </span>
                         </div>
                         <span className="text-xs text-slate-500 dark:text-[#8E97A0] font-medium block mb-3">
@@ -419,24 +583,18 @@ export const ResumeModal: React.FC<ResumeModalProps> = ({ isOpen, onClose }) => 
                           <li className="flex items-start gap-2">
                             <span className="text-purple-600 dark:text-[#A855F7] mt-1 shrink-0">•</span>
                             <span>
-                              <strong className="text-slate-900 dark:text-white font-medium">Secure Application Development:</strong> Built a secure login module and file integrity checker in Python using AES-256 encryption (PyCryptodome), achieving 100% data confidentiality across all tested cases.
+                              Developed a secure login module and a file integrity checker using <strong className="text-slate-900 dark:text-white font-medium">Python and AES-256 encryption</strong> (PyCryptodome).
                             </span>
                           </li>
                           <li className="flex items-start gap-2">
                             <span className="text-purple-600 dark:text-[#A855F7] mt-1 shrink-0">•</span>
                             <span>
-                              <strong className="text-slate-900 dark:text-white font-medium">Performance Recognition:</strong> Commended by the Software Engineering Manager for exceptional attention to detail and problem-solving on complex security features.
-                            </span>
-                          </li>
-                          <li className="flex items-start gap-2">
-                            <span className="text-purple-600 dark:text-[#A855F7] mt-1 shrink-0">•</span>
-                            <span>
-                              <strong className="text-slate-900 dark:text-white font-medium">Formal Recognition:</strong> Awarded a formal Letter of Recommendation for consistently exceeding expectations and rapidly mastering industry-standard security practices.
+                              Earned a Letter of Recommendation; commended by the Software Engineering Manager for attention to detail.
                             </span>
                           </li>
                         </ul>
                         <div className="flex flex-wrap gap-1.5 mt-3 pt-3 border-t border-slate-100 dark:border-white/5">
-                          {['Python', 'AES-256', 'PyCryptodome', 'File Integrity', 'Security Best Practices'].map((tag) => (
+                          {['Python', 'AES-256', 'PyCryptodome', 'File Integrity', 'Security'].map((tag) => (
                             <span key={tag} className="px-2 py-0.5 rounded text-[10px] font-mono bg-slate-100 dark:bg-white/5 text-slate-600 dark:text-[#8E97A0] border border-slate-200 dark:border-white/5">
                               {tag}
                             </span>
@@ -463,7 +621,7 @@ export const ResumeModal: React.FC<ResumeModalProps> = ({ isOpen, onClose }) => 
                               <span className="text-emerald-700 dark:text-[#4ADE80] font-mono">2024 – 2026</span>
                             </div>
                             <span className="text-[11px] text-slate-500 dark:text-[#8E97A0] block mt-0.5">
-                              Graphic Era Hill University – Dehradun, India
+                              Graphic Era Hill University, Dehradun
                             </span>
                             <span className="text-[11px] text-cyan-700 dark:text-[#00D2FF] font-mono block mt-0.5 font-semibold">
                               CGPA: 7.22
@@ -476,7 +634,7 @@ export const ResumeModal: React.FC<ResumeModalProps> = ({ isOpen, onClose }) => 
                               <span className="text-emerald-700 dark:text-[#4ADE80] font-mono">2021 – 2024</span>
                             </div>
                             <span className="text-[11px] text-slate-500 dark:text-[#8E97A0] block mt-0.5">
-                              Graphic Era Hill University – Dehradun, India
+                              Graphic Era Hill University, Dehradun
                             </span>
                             <span className="text-[11px] text-cyan-700 dark:text-[#00D2FF] font-mono block mt-0.5 font-semibold">
                               CGPA: 7.37
@@ -497,10 +655,10 @@ export const ResumeModal: React.FC<ResumeModalProps> = ({ isOpen, onClose }) => 
                         <div className="p-4 rounded-xl bg-white dark:bg-[#0D121B] border border-slate-200 dark:border-white/10 flex flex-col gap-3.5 shadow-sm">
                           <div>
                             <span className="text-[10px] font-mono uppercase text-cyan-700 dark:text-[#00D2FF] tracking-wider block mb-1.5 font-bold">
-                              LANGUAGES
+                              AI / LLM
                             </span>
                             <div className="flex flex-wrap gap-1.5">
-                              {['JavaScript (ES6+)', 'Java', 'Python', 'C++', 'C', 'SQL'].map((s) => (
+                              {['Generative AI', 'RAG', 'LLMs', 'Prompt Engineering', 'Gemini / Groq / OpenRouter', 'Multimodal AI', 'Vision OCR', 'Streaming Responses', 'AI Data Annotation'].map((s) => (
                                 <span key={s} className="px-2 py-1 rounded bg-cyan-50 dark:bg-[#00D2FF]/10 border border-cyan-200 dark:border-[#00D2FF]/30 text-cyan-900 dark:text-white text-xs font-mono">
                                   {s}
                                 </span>
@@ -510,10 +668,10 @@ export const ResumeModal: React.FC<ResumeModalProps> = ({ isOpen, onClose }) => 
 
                           <div>
                             <span className="text-[10px] font-mono uppercase text-purple-700 dark:text-[#A855F7] tracking-wider block mb-1.5 font-bold">
-                              FRONTEND &amp; MOBILE
+                              LANGUAGES
                             </span>
                             <div className="flex flex-wrap gap-1.5">
-                              {['React.js', 'Angular', 'HTML5', 'CSS3', 'Responsive Web Design', 'Android Studio', 'Biometric API'].map((s) => (
+                              {['Python', 'JavaScript (ES6+)', 'TypeScript', 'Java', 'SQL', 'C', 'C++'].map((s) => (
                                 <span key={s} className="px-2 py-1 rounded bg-purple-50 dark:bg-[#A855F7]/10 border border-purple-200 dark:border-[#A855F7]/30 text-purple-900 dark:text-white text-xs font-mono">
                                   {s}
                                 </span>
@@ -523,10 +681,10 @@ export const ResumeModal: React.FC<ResumeModalProps> = ({ isOpen, onClose }) => 
 
                           <div>
                             <span className="text-[10px] font-mono uppercase text-sky-700 dark:text-[#38BDF8] tracking-wider block mb-1.5 font-bold">
-                              BACKEND, TOOLS &amp; PRACTICES
+                              FRONTEND &amp; BACKEND
                             </span>
                             <div className="flex flex-wrap gap-1.5">
-                              {['RESTful API Design', 'MySQL', 'Git', 'GitHub', 'VS Code', 'Postman', 'Agile/Scrum', 'SDLC', 'OOP', 'Unit Testing', 'Netlify', 'Vercel'].map((s) => (
+                              {['React.js', 'Tailwind CSS', 'Vite', 'HTML5', 'CSS3', 'Node.js', 'Express.js', 'Flask', 'REST APIs', 'MongoDB', 'Mongoose', 'MySQL'].map((s) => (
                                 <span key={s} className="px-2 py-1 rounded bg-sky-50 dark:bg-[#38BDF8]/10 border border-sky-200 dark:border-[#38BDF8]/30 text-sky-900 dark:text-white text-xs font-mono">
                                   {s}
                                 </span>
@@ -535,11 +693,37 @@ export const ResumeModal: React.FC<ResumeModalProps> = ({ isOpen, onClose }) => 
                           </div>
 
                           <div>
-                            <span className="text-[10px] font-mono uppercase text-emerald-700 dark:text-[#4ADE80] tracking-wider block mb-1.5 font-bold">
-                              INTERPERSONAL SKILLS
+                            <span className="text-[10px] font-mono uppercase text-rose-700 dark:text-rose-400 tracking-wider block mb-1.5 font-bold">
+                              SECURITY &amp; TESTING
                             </span>
                             <div className="flex flex-wrap gap-1.5">
-                              {['Leadership', 'Team Collaboration', 'Problem-Solving', 'Effective Communication', 'Cross-Functional Collaboration', 'Multitasking'].map((s) => (
+                              {['JWT', 'bcrypt', 'scrypt', 'RBAC', 'CSRF & SSRF Protection', 'Rate Limiting', 'Helmet', 'Unit Testing (unittest)'].map((s) => (
+                                <span key={s} className="px-2 py-1 rounded bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 text-rose-900 dark:text-white text-xs font-mono">
+                                  {s}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+
+                          <div>
+                            <span className="text-[10px] font-mono uppercase text-amber-700 dark:text-amber-400 tracking-wider block mb-1.5 font-bold">
+                              TOOLS &amp; DEPLOYMENT
+                            </span>
+                            <div className="flex flex-wrap gap-1.5">
+                              {['Git', 'GitHub', 'VS Code', 'Android Studio', 'Antigravity', 'Vercel', 'Netlify'].map((s) => (
+                                <span key={s} className="px-2 py-1 rounded bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 text-amber-900 dark:text-white text-xs font-mono">
+                                  {s}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+
+                          <div>
+                            <span className="text-[10px] font-mono uppercase text-emerald-700 dark:text-[#4ADE80] tracking-wider block mb-1.5 font-bold">
+                              INTERPERSONAL
+                            </span>
+                            <div className="flex flex-wrap gap-1.5">
+                              {['Leadership', 'Team Collaboration', 'Problem-Solving', 'Effective Communication', 'Multitasking'].map((s) => (
                                 <span key={s} className="px-2 py-1 rounded bg-emerald-50 dark:bg-[#4ADE80]/10 border border-emerald-200 dark:border-[#4ADE80]/30 text-emerald-900 dark:text-white text-xs font-mono">
                                   {s}
                                 </span>
@@ -566,15 +750,37 @@ export const ResumeModal: React.FC<ResumeModalProps> = ({ isOpen, onClose }) => 
                         <div>
                           <div className="flex items-center justify-between gap-2 mb-1">
                             <h4 className="text-sm font-bold text-slate-900 dark:text-white uppercase tracking-tight">
-                              Nexus Intelligence – AI RAG Platform
+                              Nexus Intelligence – Multimodal RAG Platform
                             </h4>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <a
+                                href="https://github.com/PriyanshuPundir01/Nexus_Intelligence-NI"
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="p-1 rounded bg-slate-100 dark:bg-white/5 hover:text-[#00D2FF] transition-colors"
+                                title="GitHub Repository"
+                              >
+                                <Github className="w-3.5 h-3.5" />
+                              </a>
+                              <a
+                                href="https://nexusintelligence-ni.vercel.app/"
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="p-1 rounded bg-slate-100 dark:bg-white/5 hover:text-[#00D2FF] transition-colors"
+                                title="Live Demo"
+                              >
+                                <ArrowUpRight className="w-3.5 h-3.5" />
+                              </a>
+                            </div>
                           </div>
-                          <p className="text-xs text-slate-600 dark:text-[#D7E2EA]/85 leading-relaxed font-light mt-1.5">
-                            Architected and deployed an enterprise-grade Retrieval-Augmented Generation (RAG) platform using LangChain and Streamlit; integrated NVIDIA embeddings and ChromaDB vector storage to build a persistent semantic index achieving 87–92% retrieval accuracy.
-                          </p>
+                          <ul className="text-xs text-slate-600 dark:text-[#D7E2EA]/85 leading-relaxed font-light mt-1.5 space-y-1.5">
+                            <li>• Built a RAG platform answering questions over PDFs, images, web pages, and YouTube links with cited source passages.</li>
+                            <li>• Designed a retrieval pipeline (1,000-char chunks, 200-char overlap, top-4 ranking) with grounded prompts, automatic failover across Groq, Gemini, and OpenRouter, and 7 AI studio tools.</li>
+                            <li>• Secured the Express API with JWT, bcrypt, role-based admin access, rate limiting, Helmet, and SSRF protection.</li>
+                          </ul>
                         </div>
                         <div className="flex flex-wrap gap-1.5 mt-3 pt-2.5 border-t border-slate-100 dark:border-white/5">
-                          {['Python', 'LangChain', 'Streamlit', 'ChromaDB', 'NVIDIA Embeddings'].map((tag) => (
+                          {['React.js', 'Vite', 'Node.js', 'Express.js', 'Gemini / Groq / OpenRouter'].map((tag) => (
                             <span key={tag} className="px-2 py-0.5 rounded text-[10px] font-mono bg-cyan-50 dark:bg-white/5 text-cyan-700 dark:text-[#00D2FF]">
                               {tag}
                             </span>
@@ -582,20 +788,41 @@ export const ResumeModal: React.FC<ResumeModalProps> = ({ isOpen, onClose }) => 
                         </div>
                       </div>
 
-                      {/* Project 2: OmniVault */}
+                      {/* Project 2: N.A.N.U */}
                       <div className="p-4 rounded-xl bg-white dark:bg-[#0D121B] border border-slate-200 dark:border-white/10 hover:border-purple-500/40 dark:hover:border-[#00D2FF]/30 transition-all flex flex-col justify-between shadow-sm">
                         <div>
                           <div className="flex items-center justify-between gap-2 mb-1">
                             <h4 className="text-sm font-bold text-slate-900 dark:text-white uppercase tracking-tight">
-                              OmniVault – Mobile Security App
+                              N.A.N.U – AI Chat Assistant
                             </h4>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <a
+                                href="https://github.com/PriyanshuPundir01/N.A.N.U"
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="p-1 rounded bg-slate-100 dark:bg-white/5 hover:text-[#A855F7] transition-colors"
+                                title="GitHub Repository"
+                              >
+                                <Github className="w-3.5 h-3.5" />
+                              </a>
+                              <a
+                                href="https://n-a-n-u.vercel.app"
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="p-1 rounded bg-slate-100 dark:bg-white/5 hover:text-[#A855F7] transition-colors"
+                                title="Live Demo"
+                              >
+                                <ArrowUpRight className="w-3.5 h-3.5" />
+                              </a>
+                            </div>
                           </div>
-                          <p className="text-xs text-slate-600 dark:text-[#D7E2EA]/85 leading-relaxed font-light mt-1.5">
-                            Engineered an Android application using the Biometric API for facial recognition and fingerprint authentication, eliminating password-based login and reducing credential-based vulnerabilities.
-                          </p>
+                          <ul className="text-xs text-slate-600 dark:text-[#D7E2EA]/85 leading-relaxed font-light mt-1.5 space-y-1.5">
+                            <li>• Developed an AI assistant with real-time streaming responses, model switching, deep-thinking mode, voice dictation, and file or image attachments.</li>
+                            <li>• Secured accounts with scrypt hashing, role-based access, email OTP password reset, Content Security Policy, and rate limiting.</li>
+                          </ul>
                         </div>
                         <div className="flex flex-wrap gap-1.5 mt-3 pt-2.5 border-t border-slate-100 dark:border-white/5">
-                          {['Java', 'Android Studio', 'Biometric API', 'Security'].map((tag) => (
+                          {['JavaScript', 'Node.js', 'Express.js', 'Gemini API', 'OpenRouter API'].map((tag) => (
                             <span key={tag} className="px-2 py-0.5 rounded text-[10px] font-mono bg-purple-50 dark:bg-white/5 text-purple-700 dark:text-[#A855F7]">
                               {tag}
                             </span>
@@ -603,20 +830,41 @@ export const ResumeModal: React.FC<ResumeModalProps> = ({ isOpen, onClose }) => 
                         </div>
                       </div>
 
-                      {/* Project 3: Money Matrix */}
+                      {/* Project 3: DroneTV AI */}
                       <div className="p-4 rounded-xl bg-white dark:bg-[#0D121B] border border-slate-200 dark:border-white/10 hover:border-sky-500/40 dark:hover:border-[#00D2FF]/30 transition-all flex flex-col justify-between shadow-sm">
                         <div>
                           <div className="flex items-center justify-between gap-2 mb-1">
                             <h4 className="text-sm font-bold text-slate-900 dark:text-white uppercase tracking-tight">
-                              Money Matrix – Banking System
+                              DroneTV AI – Support &amp; Lead Assistant
                             </h4>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <a
+                                href="https://github.com/PriyanshuPundir01/DroneTV-AI"
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="p-1 rounded bg-slate-100 dark:bg-white/5 hover:text-[#38BDF8] transition-colors"
+                                title="GitHub Repository"
+                              >
+                                <Github className="w-3.5 h-3.5" />
+                              </a>
+                              <a
+                                href="https://dronetv-ai.vercel.app/"
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="p-1 rounded bg-slate-100 dark:bg-white/5 hover:text-[#38BDF8] transition-colors"
+                                title="Live Demo"
+                              >
+                                <ArrowUpRight className="w-3.5 h-3.5" />
+                              </a>
+                            </div>
                           </div>
-                          <p className="text-xs text-slate-600 dark:text-[#D7E2EA]/85 leading-relaxed font-light mt-1.5">
-                            Designed a secure C++ banking system with persistent file-handling architecture, supporting 10,000+ simulated transactions with 100% data integrity across accounts, loans, and admin records.
-                          </p>
+                          <ul className="text-xs text-slate-600 dark:text-[#D7E2EA]/85 leading-relaxed font-light mt-1.5 space-y-1.5">
+                            <li>• Built a full-stack app with a rule-based chatbot, validated lead forms, and an admin dashboard on REST CRUD APIs.</li>
+                            <li>• Protected the API with input sanitization, NoSQL injection filtering, token authentication, and rate limiting, with a JSON datastore fallback for MongoDB.</li>
+                          </ul>
                         </div>
                         <div className="flex flex-wrap gap-1.5 mt-3 pt-2.5 border-t border-slate-100 dark:border-white/5">
-                          {['C++', 'File Handling', 'OOP', 'ACID Transactions'].map((tag) => (
+                          {['React.js', 'TypeScript', 'Vite', 'Node.js', 'Express.js', 'MongoDB'].map((tag) => (
                             <span key={tag} className="px-2 py-0.5 rounded text-[10px] font-mono bg-sky-50 dark:bg-white/5 text-sky-700 dark:text-[#38BDF8]">
                               {tag}
                             </span>
@@ -624,20 +872,41 @@ export const ResumeModal: React.FC<ResumeModalProps> = ({ isOpen, onClose }) => 
                         </div>
                       </div>
 
-                      {/* Project 4: Sangeet & Automotive Hub */}
+                      {/* Project 4: CryptScale */}
                       <div className="p-4 rounded-xl bg-white dark:bg-[#0D121B] border border-slate-200 dark:border-white/10 hover:border-emerald-500/40 dark:hover:border-[#00D2FF]/30 transition-all flex flex-col justify-between shadow-sm">
                         <div>
                           <div className="flex items-center justify-between gap-2 mb-1">
                             <h4 className="text-sm font-bold text-slate-900 dark:text-white uppercase tracking-tight">
-                              Sangeet &amp; Automotive Hub – Web Platforms
+                              CryptScale – Password Security Auditor
                             </h4>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <a
+                                href="https://github.com/PriyanshuPundir01/CryptScale"
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="p-1 rounded bg-slate-100 dark:bg-white/5 hover:text-[#4ADE80] transition-colors"
+                                title="GitHub Repository"
+                              >
+                                <Github className="w-3.5 h-3.5" />
+                              </a>
+                              <a
+                                href="https://crypt-scale-five.vercel.app"
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="p-1 rounded bg-slate-100 dark:bg-white/5 hover:text-[#4ADE80] transition-colors"
+                                title="Live Demo"
+                              >
+                                <ArrowUpRight className="w-3.5 h-3.5" />
+                              </a>
+                            </div>
                           </div>
-                          <p className="text-xs text-slate-600 dark:text-[#D7E2EA]/85 leading-relaxed font-light mt-1.5">
-                            Built two responsive front-end platforms: a music-streaming site with a custom audio player, and a car-trading platform with authentication, search filters, and an admin dashboard.
-                          </p>
+                          <ul className="text-xs text-slate-600 dark:text-[#D7E2EA]/85 leading-relaxed font-light mt-1.5 space-y-1.5">
+                            <li>• Built a web and CLI tool for entropy analysis, crack-time estimation, secure password generation, and k-anonymity breach checks.</li>
+                            <li>• Added CSRF protection, rate limiting, and security headers, with 9 unit tests covering authentication and API hardening.</li>
+                          </ul>
                         </div>
                         <div className="flex flex-wrap gap-1.5 mt-3 pt-2.5 border-t border-slate-100 dark:border-white/5">
-                          {['HTML5', 'CSS3', 'JavaScript', 'Audio Player', 'Dashboard'].map((tag) => (
+                          {['Python', 'Flask', 'REST API', 'Have I Been Pwned API'].map((tag) => (
                             <span key={tag} className="px-2 py-0.5 rounded text-[10px] font-mono bg-emerald-50 dark:bg-white/5 text-emerald-700 dark:text-[#4ADE80]">
                               {tag}
                             </span>
@@ -652,7 +921,7 @@ export const ResumeModal: React.FC<ResumeModalProps> = ({ isOpen, onClose }) => 
                     <div className="flex items-center gap-2">
                       <Award className="w-4 h-4 text-amber-500" />
                       <h3 className="text-xs font-mono font-bold uppercase tracking-wider text-slate-900 dark:text-white">
-                        ACHIEVEMENTS AND CERTIFICATIONS
+                        CERTIFICATIONS
                       </h3>
                     </div>
 
@@ -660,9 +929,9 @@ export const ResumeModal: React.FC<ResumeModalProps> = ({ isOpen, onClose }) => 
                       {[
                         { title: 'Python for Machine Learning', org: 'Edupyramids', year: '2026' },
                         { title: 'Data Analytics Job Simulation', org: 'Deloitte', year: '2026' },
-                        { title: 'Cyber Security', org: 'Prodigy', year: '2025' },
-                        { title: 'CCNA', org: 'Cisco', year: '2024' },
-                        { title: 'MCSA', org: 'Microsoft', year: '2024' },
+                        { title: 'Cyber Security Intern', org: 'Prodigy', year: '2025' },
+                        { title: 'CCNA Training', org: 'Cisco', year: '2024' },
+                        { title: 'MCSA Training', org: 'Microsoft', year: '2024' },
                         { title: 'Web Development Bootcamp', org: 'Udemy', year: '2023' },
                       ].map((cert) => (
                         <div key={cert.title} className="p-2.5 rounded-lg bg-slate-50 dark:bg-white/[0.03] border border-slate-200 dark:border-white/5 flex flex-col justify-between">
@@ -724,46 +993,12 @@ export const ResumeModal: React.FC<ResumeModalProps> = ({ isOpen, onClose }) => 
                     </button>
                   </div>
 
-                  <div className="flex-1 w-full min-h-0 relative rounded-xl overflow-hidden border border-slate-300 dark:border-white/10 shadow-2xl bg-white dark:bg-[#090D14]">
-                    <object
-                      data={resumeUrl}
-                      type="application/pdf"
-                      className={`w-full h-full transition-all duration-300 ${
-                        isDarkPaper
-                          ? 'filter invert-[0.92] hue-rotate-180 contrast-[1.12] brightness-[0.92]'
-                          : ''
-                      }`}
-                    >
-                      {/* Fallback for browsers with disabled PDF plugins */}
-                      <div className="flex flex-col items-center justify-center h-full p-6 text-center bg-white dark:bg-[#080B11] text-slate-800 dark:text-[#D7E2EA]">
-                        <FileText className="w-16 h-16 text-[#00D2FF] mb-4 animate-bounce" />
-                        <h4 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white uppercase mb-1">
-                          Direct PDF Preview Initialized
-                        </h4>
-                        <p className="text-xs sm:text-sm text-slate-500 dark:text-[#8E97A0] max-w-md mb-6 leading-relaxed">
-                          Your current browser configuration requires downloading or opening the official resume directly in a new window.
-                        </p>
-                        <div className="flex items-center gap-3">
-                          <button
-                            type="button"
-                            onClick={handleDownload}
-                            className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#00D2FF] to-[#0099FF] text-black font-mono font-bold text-xs uppercase tracking-wider shadow-lg hover:scale-105 transition-all cursor-pointer inline-flex items-center gap-2"
-                          >
-                            <Download className="w-4 h-4" />
-                            <span>Download Official Resume</span>
-                          </button>
-                          <a
-                            href={resumeUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="px-5 py-2.5 rounded-xl bg-slate-200 dark:bg-white/10 hover:bg-slate-300 dark:hover:bg-white/15 border border-slate-300 dark:border-white/20 text-slate-800 dark:text-white font-mono font-semibold text-xs uppercase tracking-wider transition-all inline-flex items-center gap-2"
-                          >
-                            <span>Open In New Tab</span>
-                            <ExternalLink className="w-3.5 h-3.5" />
-                          </a>
-                        </div>
-                      </div>
-                    </object>
+                  <div className="flex-1 w-full min-h-0 relative rounded-xl overflow-hidden border border-slate-300 dark:border-white/10 shadow-2xl bg-slate-100 dark:bg-[#090D14]">
+                    <PdfCanvasViewer
+                      url={resumeUrl}
+                      isDarkPaper={isDarkPaper}
+                      onDownload={handleDownload}
+                    />
                   </div>
                 </div>
               )}

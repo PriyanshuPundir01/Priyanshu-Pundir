@@ -22,10 +22,25 @@ import {
 } from 'lucide-react';
 import { jsPDF } from 'jspdf';
 
-// ── Security: Input Sanitization ──
-// Strips HTML tags and trims whitespace to prevent XSS in PDF output and mailto links
+// Strips HTML/script characters and control bytes to prevent XSS in PDF output and mailto payloads
 const sanitizeInput = (input: string): string =>
-  input.replace(/<[^>]*>/g, '').trim();
+  input
+    .replace(/<[^>]*>/g, '')
+    .replace(/[<>]/g, '')
+    .replace(/[\u0000-\u001F\u007F]/g, '')
+    .trim();
+
+const sanitizeMultilineInput = (input: string): string =>
+  input
+    .replace(/<[^>]*>/g, '')
+    .replace(/[<>]/g, '')
+    .replace(/[\u0000-\u0008\u000B-\u001F\u007F]/g, '')
+    .trim();
+
+const INQUIRY_RATE_LIMIT_KEY = 'priyanshu_portfolio_inquiry_timestamps';
+const RATE_LIMIT_COOLDOWN_MS = 10_000;
+const RATE_LIMIT_WINDOW_MS = 120_000;
+const RATE_LIMIT_MAX_IN_WINDOW = 3;
 
 export interface ServiceOption {
   id: string;
@@ -161,6 +176,8 @@ export const ProjectInquiryModal: React.FC<ProjectInquiryModalProps> = ({
     '₹20,000 – ₹45,000 (Full-Stack Web App)'
   );
   const [projectDescription, setProjectDescription] = useState<string>('');
+  const [honeypot, setHoneypot] = useState<string>('');
+  const lastSubmitAtRef = useRef<number>(0);
 
   // Helper to fetch latest persistent receipt sequence
   const getLatestReceiptSeq = (): number => {
@@ -248,12 +265,11 @@ export const ProjectInquiryModal: React.FC<ProjectInquiryModalProps> = ({
     receiptServiceName: string
   ) => {
     try {
-      // Security: Sanitize all user-provided content before embedding in PDF
       const safeName = sanitizeInput(name);
       const safeEmail = sanitizeInput(workEmail);
       const safePhone = sanitizeInput(contactNumber);
       const safeBudget = sanitizeInput(selectedBudget);
-      const safeDesc = sanitizeInput(projectDescription);
+      const safeDesc = sanitizeMultilineInput(projectDescription);
       const safeService = sanitizeInput(receiptServiceName);
 
       const doc = new jsPDF({
@@ -459,19 +475,55 @@ export const ProjectInquiryModal: React.FC<ProjectInquiryModalProps> = ({
         align: 'right',
       });
 
-      // Save PDF file
       doc.save(`Project_Inquiry_Receipt_${receiptRefStr}.pdf`);
-    } catch (err) {
-      console.error('Failed to generate PDF receipt:', err);
+      return true;
+    } catch {
+      setErrorMessage('Could not generate the PDF receipt. Please verify your inputs and try again.');
+      return false;
     }
   };
 
-  // Submit Handler: Validates, downloads PDF, increments receipt number, shows confirmation
+  const checkRateLimit = (): string | null => {
+    const now = Date.now();
+    if (now - lastSubmitAtRef.current < RATE_LIMIT_COOLDOWN_MS) {
+      return 'Please wait a few seconds before submitting another inquiry.';
+    }
+    try {
+      const raw = localStorage.getItem(INQUIRY_RATE_LIMIT_KEY);
+      const parsed: number[] = raw ? JSON.parse(raw) : [];
+      const recent = Array.isArray(parsed)
+        ? parsed.filter((ts) => typeof ts === 'number' && now - ts < RATE_LIMIT_WINDOW_MS)
+        : [];
+      if (recent.length >= RATE_LIMIT_MAX_IN_WINDOW) {
+        return 'Too many submissions in a short period. Please wait a couple of minutes before trying again.';
+      }
+      localStorage.setItem(INQUIRY_RATE_LIMIT_KEY, JSON.stringify([...recent, now]));
+    } catch {
+      // Fallback to in-memory cooldown check when storage is unavailable
+    }
+    lastSubmitAtRef.current = now;
+    return null;
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage('');
 
-    // Security: Input length limits to prevent abuse
+    // Reject automated bot submissions silently via honeypot field
+    if (honeypot.trim().length > 0) {
+      return;
+    }
+
+    const rateLimitError = checkRateLimit();
+    if (rateLimitError) {
+      setErrorMessage(rateLimitError);
+      return;
+    }
+
+    if (serviceInput.length > 150) {
+      setErrorMessage('Service specification must be under 150 characters.');
+      return;
+    }
     if (name.length > 200) {
       setErrorMessage('Name must be under 200 characters.');
       return;
@@ -484,53 +536,56 @@ export const ProjectInquiryModal: React.FC<ProjectInquiryModalProps> = ({
       setErrorMessage('Phone number must be under 30 characters.');
       return;
     }
+    if (selectedBudget.length > 120) {
+      setErrorMessage('Budget must be under 120 characters.');
+      return;
+    }
     if (projectDescription.length > 5000) {
       setErrorMessage('Project description must be under 5000 characters.');
       return;
     }
 
-    // Field Validations
-    if (!name.trim()) {
+    const cleanName = sanitizeInput(name);
+    const cleanEmail = sanitizeInput(workEmail);
+    const cleanPhone = sanitizeInput(contactNumber);
+    const cleanBudget = sanitizeInput(selectedBudget);
+    const cleanDesc = sanitizeMultilineInput(projectDescription);
+
+    if (!cleanName) {
       setErrorMessage('Please enter your full name or company name.');
       return;
     }
-    if (!workEmail.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(workEmail.trim())) {
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
       setErrorMessage('Please enter a valid work email address.');
       return;
     }
-    if (!contactNumber.trim()) {
-      setErrorMessage('Please provide a contact phone / WhatsApp number.');
+    if (!cleanPhone || !/^[+\d\s().-]{6,30}$/.test(cleanPhone)) {
+      setErrorMessage('Please provide a valid contact phone / WhatsApp number.');
       return;
     }
-    if (!selectedBudget.trim()) {
+    if (!cleanBudget) {
       setErrorMessage('Please specify an estimated project budget.');
       return;
     }
-    if (!projectDescription.trim()) {
+    if (!cleanDesc) {
       setErrorMessage('Please provide a brief description of your project.');
       return;
     }
 
-    // Always use the latest sequence from storage or state to guarantee non-reusable unique numbers
     const currentSeq = Math.max(receiptNumber, getLatestReceiptSeq());
     const formattedId = `REC-${currentSeq}`;
     setIssuedReceiptId(formattedId);
 
-    // Crucial: Increment sequence immediately by +1 and persist so currentSeq can NEVER be used again
     const nextSeq = currentSeq + 1;
     setReceiptNumber(nextSeq);
     try {
       localStorage.setItem('priyanshu_portfolio_receipt_seq', nextSeq.toString());
-    } catch (err) {
-      console.error('Failed to update receipt sequence in localStorage:', err);
+    } catch {
+      // Ignore storage write errors
     }
 
     const finalService = sanitizeInput(serviceInput) || defaultService;
-
-    // 1. Automatically generate and download official PDF receipt onto user's system
     generateReceiptPDF(currentSeq, finalService);
-
-    // 2. Switch to success screen
     setIsSubmitted(true);
   };
 
@@ -607,9 +662,16 @@ export const ProjectInquiryModal: React.FC<ProjectInquiryModalProps> = ({
               {/* Form Content */}
               {!isSubmitted ? (
                 <form id="project-inquiry-form" onSubmit={handleSubmit} className="flex flex-col gap-6 mt-6">
-                  {/* ============================================================== */}
-                  {/* SECTION 1: THE 6 SERVICES FROM PORTFOLIO + SEARCHABLE COMBOBOX */}
-                  {/* ============================================================== */}
+                  <input
+                    type="text"
+                    name="website_url"
+                    value={honeypot}
+                    onChange={(e) => setHoneypot(e.target.value)}
+                    tabIndex={-1}
+                    autoComplete="off"
+                    aria-hidden="true"
+                    className="sr-only"
+                  />
                   <div className="rounded-2xl bg-slate-50 dark:bg-[#0E121E] border border-slate-200 dark:border-white/10 p-4 sm:p-5 flex flex-col gap-4">
                     <div className="flex items-center justify-between flex-wrap gap-2">
                       <div className="flex items-center gap-2">
@@ -701,6 +763,7 @@ export const ProjectInquiryModal: React.FC<ProjectInquiryModalProps> = ({
                           id="combobox-service-input"
                           type="text"
                           value={serviceInput}
+                          maxLength={150}
                           onChange={(e) => {
                             setServiceInput(e.target.value);
                             setIsComboboxOpen(true);
@@ -837,9 +900,6 @@ export const ProjectInquiryModal: React.FC<ProjectInquiryModalProps> = ({
                     </div>
                   </div>
 
-                  {/* ============================================================== */}
-                  {/* SECTION 2: CLIENT INPUT FIELDS (Name, Work Email, Contact No.) */}
-                  {/* ============================================================== */}
                   <div className="rounded-2xl bg-slate-50 dark:bg-[#0E121E] border border-slate-200 dark:border-white/10 p-4 sm:p-5 flex flex-col gap-4">
                     <div className="flex items-center gap-2">
                       <span className="text-cyan-700 dark:text-[#00D2FF] font-mono text-xs font-bold">// 02</span>
@@ -849,7 +909,6 @@ export const ProjectInquiryModal: React.FC<ProjectInquiryModalProps> = ({
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-                      {/* Name Input */}
                       <div className="flex flex-col gap-1.5">
                         <label
                           htmlFor="inquiry-name"
@@ -862,6 +921,7 @@ export const ProjectInquiryModal: React.FC<ProjectInquiryModalProps> = ({
                           id="inquiry-name"
                           type="text"
                           value={name}
+                          maxLength={200}
                           onChange={(e) => setName(e.target.value)}
                           placeholder="e.g. John Doe / Acme Corp"
                           required
@@ -869,7 +929,6 @@ export const ProjectInquiryModal: React.FC<ProjectInquiryModalProps> = ({
                         />
                       </div>
 
-                      {/* Work Email Input */}
                       <div className="flex flex-col gap-1.5">
                         <label
                           htmlFor="inquiry-email"
@@ -882,6 +941,7 @@ export const ProjectInquiryModal: React.FC<ProjectInquiryModalProps> = ({
                           id="inquiry-email"
                           type="email"
                           value={workEmail}
+                          maxLength={254}
                           onChange={(e) => setWorkEmail(e.target.value)}
                           placeholder="e.g. name@company.com"
                           required
@@ -889,7 +949,6 @@ export const ProjectInquiryModal: React.FC<ProjectInquiryModalProps> = ({
                         />
                       </div>
 
-                      {/* Contact Number Input */}
                       <div className="flex flex-col gap-1.5">
                         <label
                           htmlFor="inquiry-phone"
@@ -902,6 +961,7 @@ export const ProjectInquiryModal: React.FC<ProjectInquiryModalProps> = ({
                           id="inquiry-phone"
                           type="tel"
                           value={contactNumber}
+                          maxLength={30}
                           onChange={(e) => setContactNumber(e.target.value)}
                           placeholder="e.g. +1 (555) 000-0000 / +91 98765 43210"
                           required
@@ -980,6 +1040,7 @@ export const ProjectInquiryModal: React.FC<ProjectInquiryModalProps> = ({
                           id="inquiry-budget"
                           type="text"
                           value={selectedBudget}
+                          maxLength={120}
                           onChange={(e) => setSelectedBudget(e.target.value)}
                           placeholder="e.g. ₹35,000 (or custom budget)"
                           required
@@ -1016,6 +1077,7 @@ export const ProjectInquiryModal: React.FC<ProjectInquiryModalProps> = ({
                       id="inquiry-description"
                       rows={3}
                       value={projectDescription}
+                      maxLength={5000}
                       onChange={(e) => setProjectDescription(e.target.value)}
                       placeholder="Describe your project, goals, key deliverables, target milestones, tech preferences, or database requirements..."
                       required
@@ -1110,9 +1172,9 @@ export const ProjectInquiryModal: React.FC<ProjectInquiryModalProps> = ({
 
                     <a
                       href={`https://mail.google.com/mail/?view=cm&fs=1&to=priyanshupundir36@gmail.com&su=${encodeURIComponent(
-                        `[Project Inquiry #${issuedReceiptId}] ${serviceInput} - ${name}`
+                        `[Project Inquiry #${issuedReceiptId}] ${sanitizeInput(serviceInput)} - ${sanitizeInput(name)}`
                       )}&body=${encodeURIComponent(
-                        `Receipt Reference: #${issuedReceiptId}\nClient: ${name}\nEmail: ${workEmail}\nContact No: ${contactNumber}\nService: ${serviceInput}\nBudget: ${selectedBudget}\n\nProject Description:\n${projectDescription}`
+                        `Receipt Reference: #${issuedReceiptId}\nClient: ${sanitizeInput(name)}\nEmail: ${sanitizeInput(workEmail)}\nContact No: ${sanitizeInput(contactNumber)}\nService: ${sanitizeInput(serviceInput)}\nBudget: ${sanitizeInput(selectedBudget)}\n\nProject Description:\n${sanitizeMultilineInput(projectDescription)}`
                       )}`}
                       target="_blank"
                       rel="noopener noreferrer"
@@ -1140,5 +1202,4 @@ export const ProjectInquiryModal: React.FC<ProjectInquiryModalProps> = ({
   );
 };
 
-export const ProjectInquiryForm = ProjectInquiryModal;
 export default ProjectInquiryModal;
