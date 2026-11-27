@@ -50,7 +50,7 @@ Beyond the landing showcase (<code>/</code>), the platform routes seamlessly to 
 ```text
   ┌───────────────────────────┐      ┌───────────────────────────┐      ┌───────────────────────────┐
   │  ⚡ Hero, Marquee & About │ ──❯  │ 🌀 3D Rotunda & Projects │ ──❯  │ 📄 Spec CLI, PDF.js & Form│
-  │  Magnet + Spring Parallax │      │  Sticky Deck + /projects  │      │  Gallery + Safe Intake   │
+  │  Magnet + Spring Parallax │      │  Sticky Deck + /projects  │      │  Gallery + Safe Intake    │
   └───────────────────────────┘      └───────────────────────────┘      └───────────────────────────┘
 ```
 
