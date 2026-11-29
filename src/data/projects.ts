@@ -33,6 +33,7 @@ export const projectsData: ProjectItem[] = [
       { url: '/assets/projects/nanu_home_16x9.png', label: '01 · Main Workspace' },
       { url: '/assets/projects/nanu_auth_16x9.png', label: '02 · Auth Portal' },
       { url: '/assets/projects/nanu_interaction_16x9.png', label: '03 · Multi-Model Interaction' },
+      { url: '/assets/projects/nanu_companion.png', label: '04 · Cybernetic Companion' },
     ],
     architectureStages: [
       {
